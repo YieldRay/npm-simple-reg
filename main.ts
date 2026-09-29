@@ -1,5 +1,5 @@
 import { Elysia, t } from "elysia";
-import { packTar, createGzipEncoder } from "modern-tar";
+import { createTarPacker } from "modern-tar";
 import { packuments, tarballs, tokenUsers, sha1Hex, sha512Base64, streamToUint8Array } from "./data";
 import type { Manifest, Packument } from "./types";
 
@@ -107,15 +107,12 @@ export const app = new Elysia()
           const { name: _n, version: _v, ...rest } = incomingVersions[version];
           const pkgJson = JSON.stringify({ name, version, ...rest });
           const encoded = new TextEncoder().encode(pkgJson);
-          const tarBytes = await packTar([
-            { header: { name: "package/package.json", size: encoded.length }, body: encoded },
-          ]);
-          const gzipStream = new ReadableStream<Uint8Array>({
-            start(ctrl) {
-              ctrl.enqueue(tarBytes);
-              ctrl.close();
-            },
-          }).pipeThrough(createGzipEncoder());
+          const { readable, controller } = createTarPacker();
+          const gzipStream = readable.pipeThrough(new CompressionStream("gzip"));
+          const writer = controller.add({ name: "package/package.json", size: encoded.length }).getWriter();
+          await writer.write(encoded);
+          await writer.close();
+          controller.finalize();
           tarball = await streamToUint8Array(gzipStream);
         }
 

@@ -1,4 +1,4 @@
-import { packTar, createGzipEncoder } from "modern-tar";
+import { createTarPacker } from "modern-tar";
 import type { Packument } from "./types";
 
 // In-memory store: package name -> Packument
@@ -37,15 +37,17 @@ export async function sha512Base64(data: Uint8Array): Promise<string> {
 
 export async function buildTarball(files: Record<string, string>): Promise<Uint8Array> {
   const encoder = new TextEncoder();
-  const entries = Object.entries(files).map(([name, content]) => {
+  const { readable, controller } = createTarPacker();
+  const gzipStream = readable.pipeThrough(new CompressionStream("gzip"));
+
+  for (const [name, content] of Object.entries(files)) {
     const body = encoder.encode(content);
-    return { header: { name, size: body.length }, body };
-  });
-  // packTar returns raw tar (Uint8Array), then gzip via streaming
-  const tarBytes = await packTar(entries);
-  const gzipStream = new ReadableStream<Uint8Array>({
-    start(ctrl) { ctrl.enqueue(tarBytes); ctrl.close(); },
-  }).pipeThrough(createGzipEncoder());
+    const writer = controller.add({ name, size: body.length }).getWriter();
+    await writer.write(body);
+    await writer.close();
+  }
+
+  controller.finalize();
   return streamToUint8Array(gzipStream);
 }
 
